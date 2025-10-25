@@ -23,8 +23,10 @@
 #include "fsearch_string_utils.h"
 #include "fsearch_ui_utils.h"
 
-#ifndef __MACH__
+#if !defined(__MACH__) && !defined(_WIN32)
 #include <gio/gdesktopappinfo.h>
+#else
+#include "windows_compat.h"
 #endif
 
 #include <gio/gio.h>

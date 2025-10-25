@@ -3,6 +3,11 @@
 #include <glib.h>
 #include <stdbool.h>
 #include <stdint.h>
+#ifdef _WIN32
+#include "windows_compat.h"
+#else
+#include <sys/types.h>
+#endif
 
 typedef enum {
     DATABASE_ENTRY_TYPE_NONE,

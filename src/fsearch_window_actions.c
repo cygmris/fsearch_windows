@@ -20,8 +20,10 @@
 #include <config.h>
 #endif
 
-#ifndef __MACH__
+#if !defined(__MACH__) && !defined(_WIN32)
 #include <gio/gdesktopappinfo.h>
+#else
+#include "windows_compat.h"
 #endif
 
 #include <glib/gi18n.h>

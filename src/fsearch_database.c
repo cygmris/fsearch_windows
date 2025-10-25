@@ -24,7 +24,11 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#ifdef _WIN32
+#include "windows_compat.h"
+#else
 #include <fnmatch.h>
+#endif
 #include <glib/gi18n.h>
 
 #ifdef HAVE_MALLOC_TRIM
@@ -1195,18 +1199,36 @@ db_folder_scan_recursive(DatabaseWalkContext *walk_context, FsearchDatabaseEntry
     }
 
     GString *path = walk_context->path;
-    g_string_append_c(path, G_DIR_SEPARATOR);
+    g_debug("[db_scan] scanning path: %s", path->str);
+
+    // Ensure proper path separator for Windows
+    if (path->len > 0) {
+        char last_char = path->str[path->len - 1];
+        if (last_char != '/' && last_char != '\\') {
+            g_string_append_c(path, G_DIR_SEPARATOR);
+        }
+    }
+    else {
+        g_string_append_c(path, G_DIR_SEPARATOR);
+    }
 
     // remember end of parent path
     const gsize path_len = path->len;
 
     DIR *dir = NULL;
     if (!(dir = opendir(path->str))) {
-        g_debug("[db_scan] failed to open directory: %s", path->str);
-        return WALK_BADIO;
+        g_debug("[db_scan] failed to open directory: %s (continuing...)", path->str);
+        // On Windows, many system directories are inaccessible
+        // Instead of failing completely, continue with other directories
+        return WALK_OK;
     }
 
+    #ifdef _WIN32
+    // On Windows, dirfd doesn't work, use -1 to indicate it's not available
+    const int dir_fd = -1;
+#else
     const int dir_fd = dirfd(dir);
+#endif
 
     const double elapsed_seconds = g_timer_elapsed(walk_context->timer, NULL);
     if (elapsed_seconds > 0.1) {
@@ -1248,7 +1270,17 @@ db_folder_scan_recursive(DatabaseWalkContext *walk_context, FsearchDatabaseEntry
         g_string_truncate(path, path_len);
         g_string_append(path, dent->d_name);
 
+        g_debug("[db_scan] processing entry: %s", path->str);
+
         struct stat st;
+
+#ifdef _WIN32
+        // On Windows, use regular stat since fstatat/dirfd don't work properly
+        if (stat(path->str, &st)) {
+            g_debug("[db_scan] can't stat: %s", path->str);
+            continue;
+        }
+#else
         int stat_flags = AT_SYMLINK_NOFOLLOW;
 #ifdef AT_NO_AUTOMOUNT
         stat_flags |= AT_NO_AUTOMOUNT;
@@ -1257,6 +1289,7 @@ db_folder_scan_recursive(DatabaseWalkContext *walk_context, FsearchDatabaseEntry
             g_debug("[db_scan] can't stat: %s", path->str);
             continue;
         }
+#endif
 
         if (walk_context->one_filesystem && walk_context->root_device_id != st.st_dev) {
             g_debug("[db_scan] different filesystem, skipping: %s", path->str);
@@ -1298,13 +1331,41 @@ db_folder_scan_recursive(DatabaseWalkContext *walk_context, FsearchDatabaseEntry
 }
 
 static bool
+is_absolute_path(const char *path) {
+    if (!path || !*path) {
+        return false;
+    }
+
+#ifdef _WIN32
+    // Windows absolute paths can be:
+    // - C:\path\to\file (drive letter)
+    // - \\server\share\path (UNC path)
+    // - /path/to/file (Unix-style, also works on Windows)
+    if (g_ascii_isalpha(path[0]) && path[1] == ':' &&
+        (path[2] == '/' || path[2] == '\\')) {
+        return true; // Drive letter path
+    }
+    if (path[0] == '\\' && path[1] == '\\') {
+        return true; // UNC path
+    }
+    if (path[0] == '/' || path[0] == '\\') {
+        return true; // Unix-style or Windows-style root
+    }
+    return false;
+#else
+    // Unix/Linux: paths must start with /
+    return path[0] == '/';
+#endif
+}
+
+static bool
 db_scan_folder(FsearchDatabase *db,
                const char *dname,
                bool one_filesystem,
                GCancellable *cancellable,
                void (*status_cb)(const char *)) {
     g_assert(dname);
-    g_assert(dname[0] == G_DIR_SEPARATOR);
+    g_assert(is_absolute_path(dname));
     g_debug("[db_scan] scan path: %s", dname);
 
     if (!g_file_test(dname, G_FILE_TEST_IS_DIR)) {
@@ -1313,10 +1374,19 @@ db_scan_folder(FsearchDatabase *db,
     }
 
     g_autoptr(GString) path = g_string_new(dname);
-    // remove leading path separator '/' for root directory
+    // Handle root directory specially
+#ifdef _WIN32
+    // Windows: handle UNC roots but preserve drive letters
+    if ((strcmp(path->str, "/") == 0) || (strcmp(path->str, "\\") == 0)) {
+        g_string_erase(path, 0, 1);
+    }
+    // Don't erase anything for drive paths like C:\
+#else
+    // Unix/Linux: remove leading / for root directory
     if (strcmp(path->str, G_DIR_SEPARATOR_S) == 0) {
         g_string_erase(path, 0, 1);
     }
+#endif
 
     g_autoptr(GTimer) timer = g_timer_new();
     g_timer_start(timer);

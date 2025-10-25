@@ -10,6 +10,10 @@
 #include "strverscmp.h"
 #endif
 
+#ifdef _WIN32
+#include "windows_compat.h"
+#endif
+
 struct FsearchDatabaseEntry {
     FsearchDatabaseEntryFolder *parent;
     char *name;
@@ -348,7 +352,20 @@ db_entry_set_name(FsearchDatabaseEntry *entry, const char *name) {
     if (entry->name) {
         free(entry->name);
     }
-    entry->name = strdup(name ? name : "");
+
+    if (!name) {
+        entry->name = strdup("");
+        return;
+    }
+
+#ifdef _WIN32
+    // On Windows, convert local encoding to UTF-8 for proper display
+    char *utf8_name = convert_to_utf8(name);
+    entry->name = utf8_name ? utf8_name : strdup(name);
+#else
+    // On Unix/Linux, names are usually already UTF-8
+    entry->name = strdup(name);
+#endif
 }
 
 void

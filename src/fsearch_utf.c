@@ -22,10 +22,25 @@ fsearch_utf_builder_init(FsearchUtfBuilder *builder, int32_t num_characters) {
 
     UErrorCode status = U_ZERO_ERROR;
     builder->case_map = ucasemap_open(current_locale, builder->fold_options, &status);
-    g_assert(U_SUCCESS(status));
+    if (!U_SUCCESS(status)) {
+        // If locale-specific case mapping fails, try with default locale
+        status = U_ZERO_ERROR;
+        builder->case_map = ucasemap_open(NULL, builder->fold_options, &status);
+        if (!U_SUCCESS(status)) {
+            g_warning("Failed to initialize ICU case map: %d", status);
+            builder->initialized = false;
+            return;
+        }
+    }
 
     builder->normalizer = unorm2_getNFDInstance(&status);
-    g_assert(U_SUCCESS(status));
+    if (!U_SUCCESS(status)) {
+        g_warning("Failed to initialize ICU normalizer: %d", status);
+        ucasemap_close(builder->case_map);
+        builder->case_map = NULL;
+        builder->initialized = false;
+        return;
+    }
 
     builder->string_utf8_is_folded = false;
     builder->string_is_folded_and_normalized = false;

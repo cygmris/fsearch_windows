@@ -3,6 +3,9 @@
 #include <glib.h>
 #include <stdint.h>
 #include <time.h>
+#ifdef _WIN32
+#include "windows_compat.h"
+#endif
 
 typedef enum FsearchDateTimeType {
     FSEARCH_DATE_TIME_TYPE_SECOND,
